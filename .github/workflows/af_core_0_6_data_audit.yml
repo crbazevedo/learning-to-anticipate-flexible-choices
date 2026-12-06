@@ -33,3 +33,19 @@ jobs:
           path: af06_output/audit/
           retention-days: 3
           if-no-files-found: error
+
+      - name: Stage already-public pinned inputs for reproducibility
+        run: |
+          mkdir -p transfer/legacy-cpp/executable/data transfer/python_refactor/experiments/results/h4-eda transfer/external
+          cp -a legacy-cpp/executable/data/ftse-original transfer/legacy-cpp/executable/data/
+          cp python_refactor/experiments/results/h4-eda/asset_universe_87.json transfer/python_refactor/experiments/results/h4-eda/
+          cp af06_output/local_data/10_Industry_Portfolios_Daily_202402.csv transfer/external/
+          cp af06_output/audit/source_manifest.json transfer/external/
+          cp research/af_core_0_6/acquire_audit.py transfer/
+      - name: Temporary transfer of existing public inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: af-core-0.6-pinned-public-inputs
+          path: transfer/
+          retention-days: 1
+          if-no-files-found: error
