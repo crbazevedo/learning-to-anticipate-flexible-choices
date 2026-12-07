@@ -1,0 +1,52 @@
+name: AF-Core 0.12C pinned factor mirrors
+on:
+  push:
+    branches: [af-core-0.12c-factors]
+    paths: ['.github/workflows/af_core_0_12c_mirrors.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download and verify pinned public snapshots
+        run: |
+          python - <<'PY'
+          import urllib.request, pathlib, csv, io, hashlib, json, concurrent.futures
+          root=pathlib.Path("factors");root.mkdir()
+          specs=[
+          ("DGS2","TGRADEA/gradea-fred-archive","8261b916b293f0d3bf7cdb5ca6406ac582bb5370","DGS2.csv","f9e32e2c1ae9d23ffca5d6094c4198433bdd81fd","value"),
+          ("DGS10","TGRADEA/gradea-fred-archive","8261b916b293f0d3bf7cdb5ca6406ac582bb5370","DGS10.csv","dff91d8c6c91742ddeb088f7fb3c62689114596b","value"),
+          ("VIXCLS","datasets/finance-vix","4d90bf9afa16be2d3662ad2272404668578e1911","data/vix-daily.csv","0e9ee7111f0217566081d74a805c9cbcd2a6f4ee","CLOSE"),
+          ("DCOILWTICO","datasets/oil-prices","4e9bb06e191d2248b920e1eb4ab0e77be3b094e6","data/wti-daily.csv","0949703fac65381f3e9d03ff8777f253b937a703","Price"),
+          ("DCOILBRENTEU","datasets/oil-prices","4e9bb06e191d2248b920e1eb4ab0e77be3b094e6","data/brent-daily.csv","2fe36c0b389a006e65e91f958877de79b1a12288","Price")]
+          def get(spec):
+              s,repo,ref,path,blob,column=spec;url=f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"AF-Core research"}),timeout=20) as f: b=f.read()
+              assert hashlib.sha1(("blob %d\0"%len(b)).encode()+b).hexdigest()==blob
+              (root/("raw_"+s+".csv")).write_bytes(b)
+              reader=csv.DictReader(io.StringIO(b.decode("utf-8-sig")));rows=[]
+              for row in reader:
+                  d=row[reader.fieldnames[0]]
+                  if "1999-01-01"<=d<="2024-02-29" and row[column] not in (".","","NaN"):
+                      rows.append((d,float(row[column])))
+              assert len(rows)>5000 and all(x[0]<y[0] for x,y in zip(rows,rows[1:]))
+              fn=root/(s+".csv")
+              with fn.open("w",newline="") as f:
+                  w=csv.writer(f);w.writerow(["observation_date",s]);w.writerows(rows)
+              return s,dict(url=url,commit=ref,blob_sha1=blob,raw_sha256=hashlib.sha256(b).hexdigest(),sha256=hashlib.sha256(fn.read_bytes()).hexdigest(),rows=len(rows),first=rows[0][0],last=rows[-1][0],vintage="latest archival snapshot, not point-in-time")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex: manifest=dict(ex.map(get,specs))
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2))
+          print(json.dumps(manifest,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: af-core-0.12c-pinned-mirrors
+          path: factors/
+          retention-days: 1
+          if-no-files-found: error
