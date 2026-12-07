@@ -1,0 +1,51 @@
+name: AF-Core 0.12C public factor acquisition
+on:
+  push:
+    branches: [af-core-0.12c-factors]
+    paths: ['.github/workflows/af_core_0_12c_factors.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Retrieve public daily series from FRED
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, pathlib, csv, io, hashlib, json, datetime, time
+          root=pathlib.Path("factors"); root.mkdir()
+          specs=["DGS2","DGS10","DTB3","VIXCLS","DEXJPUS","DEXUSEU","DCOILWTICO","BAA10Y"]
+          manifest={}
+          for s in specs:
+              url="https://fred.stlouisfed.org/graph/fredgraph.csv?"+urllib.parse.urlencode({"id":s,"cosd":"1999-01-01","coed":"2024-02-29"})
+              try:
+                  for k in range(3):
+                      try:
+                          req=urllib.request.Request(url,headers={"User-Agent":"AF-Core research"})
+                          with urllib.request.urlopen(req,timeout=40) as f: b=f.read()
+                          break
+                      except Exception:
+                          if k==2: raise
+                          time.sleep(2)
+                  rows=list(csv.reader(io.StringIO(b.decode("utf-8-sig"))))
+                  assert rows[0][1]==s and len(rows)>1000
+                  valid=[r for r in rows[1:] if len(r)==2 and r[1] not in ("",".","NaN")]
+                  assert len(valid)>1000
+                  (root/(s+".csv")).write_bytes(b)
+                  manifest[s]={"url":url,"sha256":hashlib.sha256(b).hexdigest(),"rows":len(rows)-1,"valid":len(valid),"first":valid[0][0],"last":valid[-1][0],"retrieved_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"vintage":"latest historical snapshot, not point-in-time"}
+              except Exception as e: manifest[s]={"error":str(e),"url":url}
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2))
+          print(json.dumps(manifest,indent=2))
+          assert sum("sha256" in r for r in manifest.values())>=5
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: af-core-0.12c-fred-snapshot
+          path: factors/
+          retention-days: 1
+          if-no-files-found: error
