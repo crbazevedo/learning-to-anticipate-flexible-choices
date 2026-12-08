@@ -1,0 +1,41 @@
+name: AF-Core pinned energy benchmark
+on:
+  push:
+    branches: [af-core-0.14-energy]
+    paths: ['.github/workflows/af_core_energy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download official EPF Toolbox benchmark forecast tables at pinned commit
+        run: |
+          python - <<'PY'
+          import urllib.request, pathlib, hashlib, csv, io, json, concurrent.futures
+          root=pathlib.Path("epf");root.mkdir()
+          ref="47d6e0629f65ebd19d3c12cb5689dbad0c2ea078"
+          specs={"BE":"de14cbef687fecfa5fc537cd7cac8e0cd58b40be","DE":"5271812fb38e813ea308a4af058e13f23426d14a","FR":"7e2b29e2c65b7488a226e0c3785e095dd2296b36","NP":"7f341b1b06bad6d2433f7916bad466b58df9d2bc","PJM":"062b881d18a9531bb64a87b19cf6d85af09a1a8f"}
+          def get(pair):
+              m,blob=pair;url=f"https://raw.githubusercontent.com/jeslago/epftoolbox/{ref}/forecasts/Forecasts_{m}_DNN_LEAR_ensembles.csv"
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"AF-Core research"}),timeout=45) as f: b=f.read()
+              assert hashlib.sha1(("blob %d\0"%len(b)).encode()+b).hexdigest()==blob
+              rows=list(csv.reader(io.StringIO(b.decode("utf-8-sig"))))
+              assert "Real price" in rows[0] and len(rows)>17000
+              (root/(m+".csv")).write_bytes(b)
+              return m,dict(url=url,commit=ref,git_blob=blob,sha256=hashlib.sha256(b).hexdigest(),rows=len(rows)-1,first=rows[1][0],last=rows[-1][0],columns=rows[0])
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex: manifest=dict(ex.map(get,specs.items()))
+          (root/"manifest.json").write_text(json.dumps(manifest,indent=2))
+          print(json.dumps(manifest,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: af-core-pinned-epf
+          path: epf/
+          retention-days: 1
+          if-no-files-found: error
